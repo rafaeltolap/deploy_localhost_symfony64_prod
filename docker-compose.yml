@@ -1,0 +1,92 @@
+services:
+  adc_reservas-prod:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${CONTAINER_NAME}
+    restart: unless-stopped
+    working_dir: /var/www/html
+    pids_limit: 256
+
+    env_file:
+      - .env
+
+    environment:
+      APP_ENV: ${APP_ENV}
+      APP_DEBUG: ${APP_DEBUG}
+      APP_SECRET: ${APP_SECRET}
+      DATABASE_URL: >-
+        mysql://${MYSQL_USER}:${MYSQL_PASS}@${MYSQL_CONTAINER}:3306/${MYSQL_DB}?serverVersion=8.4.0&charset=utf8mb4
+      MESSENGER_TRANSPORT_DSN: ${MESSENGER_TRANSPORT_DSN}
+      SYMFONY_ENV: ${SYMFONY_ENV}
+      TZ: ${APP_TIMEZONE}
+      OPCACHE_PRELOAD: ${OPCACHE_PRELOAD}
+      PHP_OPCACHE_VALIDATE_TIMESTAMPS: ${PHP_OPCACHE_VALIDATE_TIMESTAMPS}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES}
+      APP_HOST: ${APP_HOST}
+      COMPOSER_CACHE_DIR: /tmp/composer
+
+    volumes:
+      - ./app:/var/www/html:cached
+      - symfony_var:/var/www/html/var
+      - composer_cache:/tmp/composer
+
+    networks:
+      - traefik_proxy
+      - mysql-stack_mysql_internal
+
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik_proxy"
+
+      # HTTP
+      - "traefik.http.routers.${CONTAINER_NAME}-http.rule=Host(`${APP_HOST}`)"
+      - "traefik.http.routers.${CONTAINER_NAME}-http.entrypoints=web"
+      - "traefik.http.routers.${CONTAINER_NAME}-http.service=${CONTAINER_NAME}-svc"
+      # ⚠️ Solo deja esta línea si REALMENTE tienes esos middlewares definidos en Traefik.
+      # - "traefik.http.routers.${CONTAINER_NAME}-http.middlewares=https-redirect@docker,security-headers@docker"
+
+      # HTTPS (activar cuando tengas dominio público)
+      #- "traefik.http.routers.${CONTAINER_NAME}.rule=Host(`${APP_HOST}`)"
+      #- "traefik.http.routers.${CONTAINER_NAME}.entrypoints=websecure"
+      #- "traefik.http.routers.${CONTAINER_NAME}.tls.certresolver=letsencrypt"
+      #- "traefik.http.routers.${CONTAINER_NAME}.middlewares=security-headers@docker"
+
+      - "traefik.http.services.${CONTAINER_NAME}-svc.loadbalancer.server.port=80"
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+    # Endurecimiento (opcional, muy recomendado)
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETGID
+      - SETUID
+      - CHOWN
+      - FOWNER
+    ulimits:
+      nofile: 8192
+
+volumes:
+  symfony_var:
+  composer_cache:
+
+networks:
+  traefik_proxy:
+    external: true
+  mysql-stack_mysql_internal:
+    external: true
